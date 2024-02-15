@@ -14,7 +14,7 @@ REPO="openwrt/openwrt"
 # USE_SSH=1
 
 PRID="$1"
-BRANCH="${2:-master}"
+BRANCH="${2:-main}"
 DRY_RUN="$3"
 GIT=git
 
