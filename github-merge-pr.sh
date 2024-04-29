@@ -30,7 +30,7 @@ GITHUB_REPO_OWNER="openwrt"
 # GITHUB_USE_SSH=1
 
 # Everything in .config will overwrite the default values set up
-[ -f  .config ] && source .config
+[ -f "$(dirname $0)/.config" ] && source $(dirname $0)/.config
 
 PRID="$1"
 BRANCH="${2:-main}"
