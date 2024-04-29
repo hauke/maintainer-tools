@@ -137,7 +137,7 @@ if [ "$(echo "$PR_INFO" | jq -r ".maintainer_can_modify")" == "true" ]; then
 
 	# Remove any previous SoB tag if the Pull Request Author and Committer match
 	if ! $GIT filter-repo --message-callback "
-		return message.replace(b\"Signed-off-by: $(git config user.name) <$(git config user.email)>\",b\"\")
+		return message.replace(b\"Signed-off-by: $(git config user.name) <$(git config user.email)>\n\",b\"\")
 	" --refs $BRANCH..$LOCAL_PR_BRANCH --force; then
 		echo "Failed to remove previous Committer SoB tag" >&2
 		exit 9
