@@ -120,9 +120,9 @@ if [ "$(echo "$PR_INFO" | jq -r ".maintainer_can_modify")" == "true" ]; then
 		exit 9
 	fi
 
-	# Add to each commit Link: https://github.com/openwrt/openwrt/pull/$PRID
+	# Add to each commit Link: https://github.com/$REPO/pull/$PRID
 	if ! $GIT filter-repo --message-callback "
-		return message + b\"Link: https://github.com/openwrt/openwrt/pull/$PRID\"
+		return message + b\"Link: https://github.com/$REPO/pull/$PRID\"
 	" --refs $BRANCH..$LOCAL_PR_BRANCH; then
 		echo "Failed to add Link: Pull Request tag" >&2
 		exit 9
