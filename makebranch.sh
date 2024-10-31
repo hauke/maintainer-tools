@@ -68,8 +68,8 @@ githash="$(git log --format=%h -1)"
 
 prev_branch="$(git symbolic-ref -q HEAD)"
 
-if [ "$prev_branch" != "refs/heads/master" ]; then
-	echo "Expecting current branch name to be \"master\"," \
+if [ "$prev_branch" != "refs/heads/main" ]; then
+	echo "Expecting current branch name to be \"main\"," \
 	     "but it is \"${prev_branch#refs/heads/}\" - aborting."
 
 	exit 1
