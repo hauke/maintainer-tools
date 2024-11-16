@@ -138,6 +138,14 @@ if [ "$(echo "$PR_INFO" | jq -r ".maintainer_can_modify")" == "true" ] || [ "$IG
 		exit 9
 	fi
 
+	# Remove any previous Link: https://github.com/$REPO/pull/$PRID tag
+	if ! $GIT filter-repo --message-callback "
+		return message.replace(b\"Link: https://github.com/$REPO/pull/$PRID\n\",b\"\")
+	" --refs $BRANCH..$LOCAL_PR_BRANCH --force; then
+		echo "Failed to remove previous Link: https://github.com/$REPO/pull/$PRID tag" >&2
+		exit 9
+	fi
+
 	# Add to each commit Link: https://github.com/$REPO/pull/$PRID
 	if ! $GIT filter-repo --message-callback "
 		return message + b\"Link: https://github.com/$REPO/pull/$PRID\"
