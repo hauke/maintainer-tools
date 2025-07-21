@@ -194,7 +194,7 @@ eval $(
 		var.PKG_SOURCE
 )
 
-"$MAKE" -C "$(dirname "$MAKEFILE")" download CONFIG_SRC_TREE_OVERRIDE= || {
+"$MAKE" -C "$(dirname "$MAKEFILE")" download CONFIG_SRC_TREE_OVERRIDE= MIRROR_HASH=x || {
 	echo "Unable to download and pack updated Git sources." >&2
 	exit 1
 }
