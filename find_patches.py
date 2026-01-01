@@ -17,6 +17,7 @@ import csv
 import os
 import sys
 import subprocess
+import shutil
 from typing import Iterable, List, Dict
 import re
 
@@ -157,6 +158,9 @@ def parse_args():
     p.add_argument('--repo', help='Path to a git repository to search for commits with matching subjects')
     p.add_argument('--rev-range', dest='rev_range', help="Limit git log to this revision range (e.g., 'v6.12...v6.19-rc3' or 'HEAD~1..HEAD')")
     p.add_argument('--find-fixes', dest='find_fixes', action='store_true', default=False, help='Search for Fixes commits (disabled by default)')
+    p.add_argument('--replace-patches', dest='replace_patches', action='store_true', help='Replace patch files with built patches generated from matching commits in the repo')
+    p.add_argument('--only-commit', dest='only_commit', help='Only replace patches for the given commit hash (full or short)')
+    p.add_argument('--no-backup', dest='backup', action='store_false', default=True, help='Do not create a backup of original patch files when replacing')
     return p.parse_args()
 
 
@@ -213,6 +217,53 @@ def main():
 
     # Sort rows by filename (basename), case-insensitive, then by full path to break ties
     rows.sort(key=lambda r: (os.path.basename(r[0]).lower(), r[0].lower()))
+
+    # Optionally replace patch files with git-formatted patches from the repo
+    if args.replace_patches:
+        if not args.repo:
+            print("Error: --replace-patches requires --repo to be set", file=sys.stderr)
+        else:
+            for r in rows:
+                path, _subject, commit_hash = r[0], r[1], r[2]
+                if not commit_hash:
+                    continue
+                if args.only_commit and not commit_hash.startswith(args.only_commit):
+                    continue
+                print(f"Replacing patch {path} with commit {commit_hash} from {args.repo}")
+                try:
+                    proc = subprocess.run([
+                        'git', '-C', args.repo, 'format-patch', commit_hash, '-1', '-k', '--stdout'
+                    ], capture_output=True, text=True, check=False)
+                except Exception as exc:
+                    print(f"Warning: failed to run git format-patch for {commit_hash}: {exc}", file=sys.stderr)
+                    continue
+                if proc.returncode != 0:
+                    print(f"Warning: git format-patch failed for {commit_hash}: {proc.stderr.strip()}", file=sys.stderr)
+                    continue
+                # Backup original file if requested
+                if os.path.exists(path) and args.backup:
+                    bak = path + '.orig'
+                    try:
+                        shutil.copy2(path, bak)
+                        print(f"Backed up original {path} -> {bak}")
+                    except Exception as exc:
+                        print(f"Warning: failed to backup {path}: {exc}", file=sys.stderr)
+                        continue
+                # Ensure output directory exists
+                d = os.path.dirname(path)
+                if d and not os.path.exists(d):
+                    try:
+                        os.makedirs(d, exist_ok=True)
+                    except Exception as exc:
+                        print(f"Warning: failed to create directory {d}: {exc}", file=sys.stderr)
+                        continue
+                # Write stdout to file
+                try:
+                    with open(path, 'w', newline='') as fh:
+                        fh.write(proc.stdout)
+                    print(f"Wrote formatted patch to {path}")
+                except Exception as exc:
+                    print(f"Warning: failed to write patch to {path}: {exc}", file=sys.stderr)
 
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} entries to {args.output}")
