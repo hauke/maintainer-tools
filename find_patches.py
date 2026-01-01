@@ -211,6 +211,9 @@ def main():
         applied_fixes_field = ';'.join(applied_list) if applied_list else ''
         rows.append((out_path, subject, commit_hash, fixes_field, applied_fixes_field))
 
+    # Sort rows by filename (basename), case-insensitive, then by full path to break ties
+    rows.sort(key=lambda r: (os.path.basename(r[0]).lower(), r[0].lower()))
+
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} entries to {args.output}")
 
