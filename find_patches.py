@@ -75,16 +75,18 @@ def extract_subject_from_file(path: str) -> str:
 
 
 def write_csv(rows: Iterable[tuple], outpath: str) -> None:
-    """Write rows to CSV with header path,subject,commit,fixes (commit/fixes may be empty)."""
+    """Write rows to CSV with header path,subject,commit,fixes,applied_fixes (fields may be empty)."""
     with open(outpath, 'w', newline='') as csvfile:
         writer = csv.writer(csvfile)
-        writer.writerow(['path', 'subject', 'commit', 'fixes'])
+        writer.writerow(['path', 'subject', 'commit', 'fixes', 'applied_fixes'])
         for row in rows:
-            # normalize rows to length 4
+            # normalize rows to length 5
             if len(row) == 2:
-                writer.writerow([row[0], row[1], '', ''])
+                writer.writerow([row[0], row[1], '', '', ''])
             elif len(row) == 3:
-                writer.writerow([row[0], row[1], row[2], ''])
+                writer.writerow([row[0], row[1], row[2], '', ''])
+            elif len(row) == 4:
+                writer.writerow([row[0], row[1], row[2], row[3], ''])
             else:
                 writer.writerow(row)
 
@@ -168,6 +170,7 @@ def main():
             print(f"Indexed {len(commit_index)} commits from {args.repo}{range_msg}")
 
     seen = set()
+    seen_commits = set()
     rows = []
     for p in find_patch_files(args.paths, recursive=args.recursive):
         # avoid duplicates
@@ -182,8 +185,22 @@ def main():
             commit_hash = commit_index.get(subject.lower(), '')
             if commit_hash and args.repo:
                 fixes = find_fix_commits(args.repo, commit_hash, rev_range=args.rev_range)
-        fixes_field = ';'.join(fixes) if fixes else ''
-        rows.append((out_path, subject, commit_hash, fixes_field))
+        # classify fixes: if a fix commit is already in seen_commits, it goes to applied_fixes,
+        # otherwise it goes to fixes. After classification, add all involved commits to seen_commits.
+        fixes_list = []
+        applied_list = []
+        for f in fixes:
+            if f in seen_commits:
+                applied_list.append(f)
+            else:
+                fixes_list.append(f)
+        fixes_field = ';'.join(fixes_list) if fixes_list else ''
+        applied_fixes_field = ';'.join(applied_list) if applied_list else ''
+        # Append a single row per patch (no extra rows for each fixing commit)
+        rows.append((out_path, subject, commit_hash, fixes_field, applied_fixes_field))
+        # Mark only the target commit as seen for subsequent patches (do NOT mark fixes)
+        if commit_hash:
+            seen_commits.add(commit_hash)
 
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} entries to {args.output}")
