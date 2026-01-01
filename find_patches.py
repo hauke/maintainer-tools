@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""
+find_patches.py - find .patch files and output CSV of patch path and subject
+
+Usage examples:
+  python3 find_patches.py tmp_test_a tmp_test_b -o patches.csv
+  python3 find_patches.py /path/to/dir --no-recursive
+
+The script searches for files ending in `.patch` (recursively by default),
+extracts the "Subject:" header from each patch (or falls back to a sensible
+first line), and writes a CSV with two columns: path,subject.
+"""
+
+from __future__ import annotations
+import argparse
+import csv
+import os
+import sys
+import subprocess
+from typing import Iterable, List, Dict
+import re
+
+
+def find_patch_files(paths: List[str], recursive: bool = True) -> Iterable[str]:
+    for path in paths:
+        if os.path.isfile(path) and path.endswith('.patch'):
+            yield os.path.abspath(path)
+        elif os.path.isdir(path):
+            if recursive:
+                for root, _dirs, files in os.walk(path):
+                    for f in files:
+                        if f.endswith('.patch'):
+                            yield os.path.join(root, f)
+            else:
+                for f in os.listdir(path):
+                    if f.endswith('.patch') and os.path.isfile(os.path.join(path, f)):
+                        yield os.path.join(path, f)
+        else:
+            # not found, ignore
+            continue
+
+
+def sanitize_subject(s: str) -> str:
+    """Remove leading [PATCH ...] prefixes from the subject (case-insensitive)."""
+    # Remove patterns like: [PATCH], [PATCH v2], [PATCH 1/2], [PATCH 1/2]:, etc.
+    s = re.sub(r'^\s*\[PATCH(?:[^\]]*)\]\s*[:\-]?\s*', '', s, flags=re.I)
+    return s.strip()
+
+
+def extract_subject_from_file(path: str) -> str:
+    """Extract the Subject: header, joining folded continuation lines.
+
+    RFC 2822 header folding uses lines starting with whitespace as continuations.
+    Return empty string if no Subject header is present.
+    """
+    try:
+        with open(path, 'r', errors='replace') as fh:
+            lines = fh.readlines()
+    except Exception as exc:  # pragma: no cover - file access errors
+        print(f"Warning: could not read {path}: {exc}", file=sys.stderr)
+        return ''
+
+    for i, line in enumerate(lines):
+        if line.startswith('Subject:'):
+            subj = line.split(':', 1)[1].rstrip('\n')
+            # collect folded continuation lines (lines starting with space or tab)
+            j = i + 1
+            while j < len(lines) and (lines[j].startswith(' ') or lines[j].startswith('\t')):
+                subj += ' ' + lines[j].strip()
+                j += 1
+            return sanitize_subject(subj.strip())
+
+    # No Subject header -> return empty string
+    return ''
+
+
+def write_csv(rows: Iterable[tuple], outpath: str) -> None:
+    """Write rows to CSV with header path,subject,commit (commit may be empty)."""
+    with open(outpath, 'w', newline='') as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(['path', 'subject', 'commit'])
+        for row in rows:
+            # normalize rows to length 3
+            if len(row) == 2:
+                writer.writerow([row[0], row[1], ''])
+            else:
+                writer.writerow(row)
+
+
+def build_commit_index(repo_path: str, rev_range: str | None = None) -> Dict[str, str]:
+    """Build a mapping of sanitized subject (lowercased) -> commit hash for repo.
+    Optionally limit the search to a revision range (e.g., 'v6.12...v6.19-rc3' or 'HEAD~1..HEAD')."""
+    result: Dict[str, str] = {}
+    cmd = ['git', '-C', repo_path, 'log']
+    if rev_range:
+        cmd.append(rev_range)
+    cmd += ['--pretty=format:%H|%s']
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError as exc:
+        print(f"Warning: failed to run git log on {repo_path} {'('+rev_range+')' if rev_range else ''}: {exc}", file=sys.stderr)
+        return result
+
+    for line in out.stdout.splitlines():
+        if '|' not in line:
+            continue
+        h, subj = line.split('|', 1)
+        subj = sanitize_subject(subj).strip()
+        if not subj:
+            continue
+        key = subj.lower()
+        # keep the first (most recent) occurrence
+        if key not in result:
+            result[key] = h
+    return result
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description='Scan directories for .patch files and output CSV of path, subject, commit')
+    p.add_argument('paths', nargs='+', help='Files or directories to scan (directories searched recursively by default)')
+    p.add_argument('-o', '--output', default='patches.csv', help='Output CSV file (default: patches.csv)')
+    p.add_argument('--no-recursive', dest='recursive', action='store_false', help='Do not search directories recursively')
+    p.add_argument('--basename', action='store_true', help='Output only the patch basename instead of full path')
+    p.add_argument('--repo', help='Path to a git repository to search for commits with matching subjects')
+    p.add_argument('--rev-range', dest='rev_range', help="Limit git log to this revision range (e.g., 'v6.12...v6.19-rc3' or 'HEAD~1..HEAD')")
+    return p.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    commit_index: Dict[str, str] = {}
+    if args.repo:
+        commit_index = build_commit_index(args.repo, rev_range=args.rev_range)
+        if commit_index:
+            range_msg = f" range {args.rev_range}" if args.rev_range else ''
+            print(f"Indexed {len(commit_index)} commits from {args.repo}{range_msg}")
+
+    seen = set()
+    rows = []
+    for p in find_patch_files(args.paths, recursive=args.recursive):
+        # avoid duplicates
+        if p in seen:
+            continue
+        seen.add(p)
+        subject = extract_subject_from_file(p)
+        out_path = os.path.basename(p) if args.basename else os.path.abspath(p)
+        commit_hash = ''
+        if subject and commit_index:
+            commit_hash = commit_index.get(subject.lower(), '')
+        rows.append((out_path, subject, commit_hash))
+
+    write_csv(rows, args.output)
+    print(f"Wrote {len(rows)} entries to {args.output}")
+
+
+if __name__ == '__main__':
+    main()
