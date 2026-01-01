@@ -156,6 +156,7 @@ def parse_args():
     p.add_argument('--basename', action='store_true', help='Output only the patch basename instead of full path')
     p.add_argument('--repo', help='Path to a git repository to search for commits with matching subjects')
     p.add_argument('--rev-range', dest='rev_range', help="Limit git log to this revision range (e.g., 'v6.12...v6.19-rc3' or 'HEAD~1..HEAD')")
+    p.add_argument('--find-fixes', dest='find_fixes', action='store_true', default=False, help='Search for Fixes commits (disabled by default)')
     return p.parse_args()
 
 
@@ -167,11 +168,12 @@ def main():
         commit_index = build_commit_index(args.repo, rev_range=args.rev_range)
         if commit_index:
             range_msg = f" range {args.rev_range}" if args.rev_range else ''
-            print(f"Indexed {len(commit_index)} commits from {args.repo}{range_msg}")
+            ff_msg = ' (find-fixes enabled)' if args.find_fixes else ' (find-fixes disabled)'
+            print(f"Indexed {len(commit_index)} commits from {args.repo}{range_msg}{ff_msg}")
 
+    # First pass: collect all patch entries and pre-fill seen_commits with all target commits
     seen = set()
-    seen_commits = set()
-    rows = []
+    entries = []
     for p in find_patch_files(args.paths, recursive=args.recursive):
         # avoid duplicates
         if p in seen:
@@ -180,13 +182,24 @@ def main():
         subject = extract_subject_from_file(p)
         out_path = os.path.basename(p) if args.basename else os.path.abspath(p)
         commit_hash = ''
-        fixes = []
         if subject and commit_index:
             commit_hash = commit_index.get(subject.lower(), '')
-            if commit_hash and args.repo:
-                fixes = find_fix_commits(args.repo, commit_hash, rev_range=args.rev_range)
-        # classify fixes: if a fix commit is already in seen_commits, it goes to applied_fixes,
-        # otherwise it goes to fixes. After classification, add all involved commits to seen_commits.
+        entries.append({'path': out_path, 'subject': subject, 'commit': commit_hash})
+
+    # Prefill seen_commits with all target commits (do not include fixes)
+    seen_commits = {e['commit'] for e in entries if e['commit']}
+
+    # Second pass: for each entry, find fixes and classify them using the prefilled seen_commits
+    rows = []
+    for e in entries:
+        out_path = e['path']
+        subject = e['subject']
+        commit_hash = e['commit']
+        fixes = []
+        if commit_hash and args.repo and args.find_fixes:
+            fixes = find_fix_commits(args.repo, commit_hash, rev_range=args.rev_range)
+        # classify fixes: if a fix commit is in seen_commits, it goes to applied_fixes,
+        # otherwise it goes to fixes. DO NOT add fixes to seen_commits here.
         fixes_list = []
         applied_list = []
         for f in fixes:
@@ -196,11 +209,7 @@ def main():
                 fixes_list.append(f)
         fixes_field = ';'.join(fixes_list) if fixes_list else ''
         applied_fixes_field = ';'.join(applied_list) if applied_list else ''
-        # Append a single row per patch (no extra rows for each fixing commit)
         rows.append((out_path, subject, commit_hash, fixes_field, applied_fixes_field))
-        # Mark only the target commit as seen for subsequent patches (do NOT mark fixes)
-        if commit_hash:
-            seen_commits.add(commit_hash)
 
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} entries to {args.output}")
