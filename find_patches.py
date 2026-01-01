@@ -75,14 +75,16 @@ def extract_subject_from_file(path: str) -> str:
 
 
 def write_csv(rows: Iterable[tuple], outpath: str) -> None:
-    """Write rows to CSV with header path,subject,commit (commit may be empty)."""
+    """Write rows to CSV with header path,subject,commit,fixes (commit/fixes may be empty)."""
     with open(outpath, 'w', newline='') as csvfile:
         writer = csv.writer(csvfile)
-        writer.writerow(['path', 'subject', 'commit'])
+        writer.writerow(['path', 'subject', 'commit', 'fixes'])
         for row in rows:
-            # normalize rows to length 3
+            # normalize rows to length 4
             if len(row) == 2:
-                writer.writerow([row[0], row[1], ''])
+                writer.writerow([row[0], row[1], '', ''])
+            elif len(row) == 3:
+                writer.writerow([row[0], row[1], row[2], ''])
             else:
                 writer.writerow(row)
 
@@ -113,6 +115,35 @@ def build_commit_index(repo_path: str, rev_range: str | None = None) -> Dict[str
         if key not in result:
             result[key] = h
     return result
+
+
+def find_fix_commits(repo_path: str, target_commit_hash: str, rev_range: str | None = None) -> List[str]:
+    """Return a list of commits in repo_path (optionally limited by rev_range) whose messages include
+    a 'Fixes:' tag referencing the first 12 chars of target_commit_hash. Matches are case-insensitive.
+
+    The returned commit hashes are full hashes (%%H from git log).
+    """
+    short = target_commit_hash[:12]
+    cmd = ['git', '-C', repo_path, 'log']
+    if rev_range:
+        cmd.append(rev_range)
+    # Search commit messages for 'Fixes: .*<short>' (case-insensitive)
+    cmd += ['--pretty=format:%H', f'--grep=Fixes: .*{short}', '--regexp-ignore-case']
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    except subprocess.CalledProcessError:
+        # no matches or git error -> return empty list
+        return []
+
+    commits = [l.strip() for l in out.stdout.splitlines() if l.strip()]
+    # unique and preserve order
+    seen = set()
+    res = []
+    for c in commits:
+        if c not in seen:
+            seen.add(c)
+            res.append(c)
+    return res
 
 
 def parse_args():
@@ -146,9 +177,13 @@ def main():
         subject = extract_subject_from_file(p)
         out_path = os.path.basename(p) if args.basename else os.path.abspath(p)
         commit_hash = ''
+        fixes = []
         if subject and commit_index:
             commit_hash = commit_index.get(subject.lower(), '')
-        rows.append((out_path, subject, commit_hash))
+            if commit_hash and args.repo:
+                fixes = find_fix_commits(args.repo, commit_hash, rev_range=args.rev_range)
+        fixes_field = ';'.join(fixes) if fixes else ''
+        rows.append((out_path, subject, commit_hash, fixes_field))
 
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} entries to {args.output}")
